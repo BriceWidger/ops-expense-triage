@@ -281,7 +281,7 @@ export default function TriageDashboardPage() {
             </div>
           </div>
           <p className="text-[11px] text-neutral-400">
-            CSV headers supported: <code>occurred_on,merchant,category,amount_dollars,raw_notes</code>
+            CSV headers supported: <code className="break-all">occurred_on,merchant,category,amount_dollars,raw_notes</code>
           </p>
           <textarea
             value={payloadText}
