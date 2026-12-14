@@ -4,6 +4,8 @@ Full-stack operational expense ingestion, validation, and anomaly-triage applica
 
 **Live demo:** https://ops-expense-triage.vercel.app
 
+The page's social sharing metadata is defined in `app/layout.tsx`; its preview image uses fictional sample data.
+
 ## Try the demo
 
 1. Open the live demo and use the prefilled sample JSON, or upload a CSV.
