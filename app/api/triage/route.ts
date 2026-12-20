@@ -37,7 +37,7 @@ export async function GET() {
               'reason', f.reason,
               'resolved', f.resolved,
               'resolved_at', f.resolved_at
-            )
+            ) ORDER BY f.flag_type ASC, f.id ASC
           ) FILTER (WHERE f.id IS NOT NULL),
           '[]'::json
         ) AS flags
@@ -59,8 +59,17 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  let body: unknown;
   try {
-    const body = await request.json();
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Malformed JSON request body." },
+      { status: 400 }
+    );
+  }
+
+  try {
     const parsed = IngestBatchRequestSchema.safeParse(body);
 
     if (!parsed.success) {

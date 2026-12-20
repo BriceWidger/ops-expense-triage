@@ -17,7 +17,16 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid flag ID format." }, { status: 400 });
     }
 
-    const body = await request.json().catch(() => ({ resolved: true }));
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Malformed JSON request body." },
+        { status: 400 }
+      );
+    }
+
     const parsed = PatchFlagSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(

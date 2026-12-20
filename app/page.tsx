@@ -62,29 +62,111 @@ const STARTER_PAYLOAD = JSON.stringify(
 );
 
 function parseCsvToBatchPayload(csvText: string, sourceName: string) {
-  const lines = csvText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let quoted = false;
+  let closedQuote = false;
 
+  const finishRecord = () => {
+    record.push(field);
+    records.push(record);
+    record = [];
+    field = "";
+    closedQuote = false;
+  };
+
+  for (let index = 0; index < csvText.length; index += 1) {
+    const character = csvText[index];
+
+    if (quoted) {
+      if (character === '"') {
+        if (csvText[index + 1] === '"') {
+          field += '"';
+          index += 1;
+        } else {
+          quoted = false;
+          closedQuote = true;
+        }
+      } else {
+        field += character;
+      }
+      continue;
+    }
+
+    if (closedQuote) {
+      if (character === ",") {
+        record.push(field);
+        field = "";
+        closedQuote = false;
+      } else if (character === "\n" || character === "\r") {
+        if (character === "\r" && csvText[index + 1] === "\n") index += 1;
+        finishRecord();
+      } else if (character !== " " && character !== "\t") {
+        throw new Error("CSV contains unexpected characters after a quoted field.");
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      if (field.trim()) {
+        throw new Error("CSV contains a quote inside an unquoted field.");
+      }
+      field = "";
+      quoted = true;
+    } else if (character === ",") {
+      record.push(field);
+      field = "";
+    } else if (character === "\n" || character === "\r") {
+      if (character === "\r" && csvText[index + 1] === "\n") index += 1;
+      finishRecord();
+    } else {
+      field += character;
+    }
+  }
+
+  if (quoted) {
+    throw new Error("CSV contains an unterminated quoted field.");
+  }
+  if (field || record.length || closedQuote) {
+    finishRecord();
+  }
+
+  const lines = records.filter((row) => row.some((value) => value.trim()));
   if (lines.length < 2) {
     throw new Error("CSV must include a header row and at least one data row.");
   }
 
-  const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+  const headers = lines[0].map((header) => header.trim().toLowerCase());
   const rows = lines.slice(1).map((line, index) => {
-    const cols = line.split(",").map((c) => c.trim());
+    const cols = line.map((column) => column.trim());
+    if (cols.length !== headers.length) {
+      throw new Error(`CSV data on row ${index + 2} has the wrong number of columns.`);
+    }
+
     const record: Record<string, string> = {};
     headers.forEach((h, i) => {
-      record[h] = cols[i] ?? "";
+      record[h] = cols[i];
     });
 
-    const dollars = Number(record.amount_dollars || record.amount || "0");
-    const amountCents = record.amount_cents
-      ? Number(record.amount_cents)
-      : Math.round(dollars * 100);
+    let amountCents: number;
+    if (record.amount_cents) {
+      if (!/^\d+$/.test(record.amount_cents)) {
+        throw new Error(`Amount on CSV row ${index + 2} must be a non-negative integer number of cents.`);
+      }
+      amountCents = Number(record.amount_cents);
+    } else {
+      const rawDollars = record.amount_dollars || record.amount;
+      if (!rawDollars || !/^\d+(?:\.\d{1,2})?$/.test(rawDollars)) {
+        throw new Error(`Amount on CSV row ${index + 2} must be a non-negative amount with at most two decimal places.`);
+      }
+      amountCents = Math.round(Number(rawDollars) * 100);
+    }
 
-    if (!record.occurred_on || !record.merchant || Number.isNaN(amountCents)) {
+    if (!Number.isSafeInteger(amountCents)) {
+      throw new Error(`Invalid CSV data on row ${index + 2}.`);
+    }
+    if (!record.occurred_on || !record.merchant) {
       throw new Error(`Invalid CSV data on row ${index + 2}.`);
     }
 
@@ -199,7 +281,34 @@ export default function TriageDashboardPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Validation or server error during ingestion.");
+        const issues = data.issues;
+        const formErrors: string[] = Array.isArray(issues?.formErrors)
+          ? issues.formErrors.filter(
+              (message: unknown): message is string => typeof message === "string"
+            )
+          : [];
+        const fieldErrors =
+          issues?.fieldErrors && typeof issues.fieldErrors === "object"
+            ? Object.entries(issues.fieldErrors).flatMap(([field, messages]) =>
+                Array.isArray(messages)
+                  ? messages
+                      .filter(
+                        (message: unknown): message is string =>
+                          typeof message === "string"
+                      )
+                      .map((message) => `${field}: ${message}`)
+                  : []
+              )
+            : [];
+        const issueDetails = [
+          ...formErrors,
+          ...fieldErrors,
+        ].join(" ");
+        throw new Error(
+          [data.error || "Validation or server error during ingestion.", issueDetails]
+            .filter(Boolean)
+            .join(" ")
+        );
       }
       setStatusMessage(
         `Ingested batch "${data.batch.source_name}" (${data.batch.total_rows} rows, ${data.batch.flagged_rows} flagged).`
@@ -237,7 +346,7 @@ export default function TriageDashboardPage() {
     if (selectedBatchId !== "all" && entry.batch_id !== selectedBatchId) {
       return false;
     }
-    if (onlyFlagged && (!entry.flags || entry.flags.length === 0)) {
+    if (onlyFlagged && !entry.flags?.some((flag) => !flag.resolved)) {
       return false;
     }
     return true;
@@ -272,21 +381,43 @@ export default function TriageDashboardPage() {
       </header>
 
       {statusMessage && (
-        <div className="rounded border border-emerald-700/60 bg-emerald-950/50 px-4 py-3 text-sm text-emerald-200">
-          {statusMessage}
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded border border-emerald-700 bg-emerald-950 px-4 py-3 text-sm text-emerald-100"
+        >
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            aria-label="Dismiss status message"
+            onClick={() => setStatusMessage(null)}
+            className="shrink-0 text-lg leading-none text-emerald-100 hover:text-white"
+          >
+            ×
+          </button>
         </div>
       )}
 
       {errorMessage && (
-        <div className="rounded border border-red-700/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">
-          {errorMessage}
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded border border-red-700 bg-red-950 px-4 py-3 text-sm text-red-100"
+        >
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error message"
+            onClick={() => setErrorMessage(null)}
+            className="shrink-0 text-lg leading-none text-red-100 hover:text-white"
+          >
+            ×
+          </button>
         </div>
       )}
 
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
           onSubmit={handleIngestSubmit}
-          className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-900/60 p-4 lg:col-span-5"
+          className="space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-medium">Ingest Expense Batch</h2>
@@ -302,15 +433,19 @@ export default function TriageDashboardPage() {
               </label>
               <button
                 type="button"
-                onClick={() => setPayloadText(STARTER_PAYLOAD)}
+                onClick={() => {
+                  setPayloadText(STARTER_PAYLOAD);
+                  setErrorMessage(null);
+                  setStatusMessage(null);
+                }}
                 className="text-xs text-sky-400 hover:underline"
               >
                 Reset Sample
               </button>
             </div>
           </div>
-          <p className="text-[11px] text-neutral-400">
-            CSV headers supported: <code className="break-all">occurred_on,merchant,category,amount_dollars,raw_notes</code>
+          <p className="text-[11px] text-neutral-300">
+            CSV headers supported: <code className="break-words">occurred_on,merchant,category,amount_dollars,raw_notes</code>
           </p>
           <textarea
             value={payloadText}
@@ -327,7 +462,7 @@ export default function TriageDashboardPage() {
           </button>
         </form>
 
-        <div className="space-y-4 rounded-lg border border-neutral-800 bg-neutral-900/60 p-4 lg:col-span-7">
+        <div         className="space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-medium">
               Triaged Entries ({visibleEntries.length})
@@ -341,7 +476,7 @@ export default function TriageDashboardPage() {
                 <option value="all">All Batches</option>
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.source_name} ({b.total_rows})
+                    {b.source_name} ({b.total_rows}, {b.id.slice(0, 8)})
                   </option>
                 ))}
               </select>
@@ -384,7 +519,10 @@ export default function TriageDashboardPage() {
                     </div>
                     <div className="text-right">
                       <span className="font-mono text-sm font-semibold text-emerald-300">
-                        ${(entry.amount_cents / 100).toFixed(2)} {entry.currency}
+                        {new Intl.NumberFormat(undefined, {
+                          style: "currency",
+                          currency: entry.currency,
+                        }).format(entry.amount_cents / 100)}
                       </span>
                       <span className="ml-2 text-xs text-neutral-500">
                         conf {Number(entry.ai_confidence).toFixed(2)}

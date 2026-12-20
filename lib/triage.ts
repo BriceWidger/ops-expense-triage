@@ -1,7 +1,28 @@
 ﻿import { z } from "zod";
 
 export const ExpenseRowInputSchema = z.object({
-  occurred_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format"),
+  occurred_on: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format")
+    .refine((value) => {
+      const [year, month, day] = value.split("-").map(Number);
+      const isLeapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const daysInMonth = [
+        31,
+        isLeapYear ? 29 : 28,
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+      ][month - 1];
+      return year >= 1 && day >= 1 && day <= (daysInMonth ?? 0);
+    }, "Use a valid calendar date"),
   merchant: z.string().trim().min(1, "Merchant is required").max(160),
   category: z.string().trim().min(1, "Category is required").max(80),
   amount_cents: z.number().int().min(0, "Amount must be >= 0 cents"),
@@ -46,7 +67,7 @@ export function triageExpenseRow(
     flags.push({
       flag_type: "high_amount",
       severity: row.amount_cents >= 150000 ? "high" : "medium",
-      reason: `Expense is $${(row.amount_cents / 100).toFixed(2)}, above the $500.00 review threshold.`,
+      reason: `Expense is $${(row.amount_cents / 100).toFixed(2)}, at or above the $500.00 review threshold.`,
     });
   }
 
@@ -67,7 +88,8 @@ export function triageExpenseRow(
   }
 
   const [year, month, day] = row.occurred_on.split("-").map(Number);
-  const dateObj = new Date(Date.UTC(year, month - 1, day));
+  const dateObj = new Date(0);
+  dateObj.setUTCFullYear(year, month - 1, day);
   const dayOfWeek = dateObj.getUTCDay();
   if (dayOfWeek === 0 || dayOfWeek === 6) {
     flags.push({
