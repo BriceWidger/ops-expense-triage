@@ -113,14 +113,23 @@ export default function TriageDashboardPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const fetchLedger = useCallback(async () => {
+    const res = await fetch("/api/triage", { cache: "no-store" });
+    const data: {
+      batches: ImportBatch[];
+      entries: ExpenseEntry[];
+      error?: string;
+    } = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to fetch ledger.");
+    }
+    return data;
+  }, []);
+
   const loadLedger = useCallback(async () => {
-    setErrorMessage(null);
     try {
-      const res = await fetch("/api/triage", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to fetch ledger.");
-      }
+      const data = await fetchLedger();
+      setErrorMessage(null);
       setBatches(data.batches ?? []);
       setEntries(data.entries ?? []);
     } catch (err) {
@@ -128,11 +137,31 @@ export default function TriageDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchLedger]);
 
   useEffect(() => {
-    loadLedger();
-  }, [loadLedger]);
+    let ignore = false;
+    async function loadInitialLedger() {
+      try {
+        const data = await fetchLedger();
+        if (ignore) return;
+        setErrorMessage(null);
+        setBatches(data.batches ?? []);
+        setEntries(data.entries ?? []);
+      } catch (err) {
+        if (!ignore) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load data.");
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    }
+
+    void loadInitialLedger();
+    return () => {
+      ignore = true;
+    };
+  }, [fetchLedger]);
 
   async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
