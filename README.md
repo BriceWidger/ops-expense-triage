@@ -13,6 +13,7 @@ The page's social sharing metadata is defined in `app/layout.tsx`; its preview i
 3. Inspect the entries, filter by batch or flagged status, and resolve or reopen a flag.
 
 The demo writes to a shared database without user accounts. Use fictional data only; do not upload sensitive or personal information.
+**Refresh** reloads the ledger from the database, retains the current filters, and confirms when the reload succeeds.
 
 For a CSV upload, save the following as a `.csv` file and select **Upload CSV**:
 
@@ -22,7 +23,7 @@ occurred_on,merchant,category,amount_dollars,raw_notes
 2026-12-07,Example Cafe,Meals,25.00,Team lunch
 ```
 
-The CSV parser expects simple comma-separated values and does not support quoted fields containing commas. Uploading converts the CSV to JSON for review; select **Run Triage Ingestion** to submit it.
+The CSV parser supports quoted fields, including commas and escaped quotes. Uploading converts the CSV to JSON for review; select **Run Triage Ingestion** to submit it.
 
 ## Features & Architecture
 

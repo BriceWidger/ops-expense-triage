@@ -190,6 +190,7 @@ export default function TriageDashboardPage() {
   const [selectedBatchId, setSelectedBatchId] = useState<string>("all");
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -214,12 +215,27 @@ export default function TriageDashboardPage() {
       setErrorMessage(null);
       setBatches(data.batches ?? []);
       setEntries(data.entries ?? []);
+      return true;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to load data.");
+      return false;
     } finally {
       setLoading(false);
     }
   }, [fetchLedger]);
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      if (await loadLedger()) {
+        setStatusMessage("Ledger refreshed.");
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     let ignore = false;
@@ -417,18 +433,18 @@ export default function TriageDashboardPage() {
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <form
           onSubmit={handleIngestSubmit}
-          className="space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-5"
+          className="min-w-0 space-y-3 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-medium">Ingest Expense Batch</h2>
             <div className="flex items-center gap-3">
-              <label className="cursor-pointer rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800">
+              <label className="cursor-pointer rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-sky-500">
                 Upload CSV
                 <input
                   type="file"
                   accept=".csv,text/csv"
                   onChange={handleCsvUpload}
-                  className="hidden"
+                  className="sr-only"
                 />
               </label>
               <button
@@ -448,6 +464,7 @@ export default function TriageDashboardPage() {
             CSV headers supported: <code className="break-words">occurred_on,merchant,category,amount_dollars,raw_notes</code>
           </p>
           <textarea
+            aria-label="Expense batch JSON"
             value={payloadText}
             onChange={(e) => setPayloadText(e.target.value)}
             rows={15}
@@ -455,23 +472,24 @@ export default function TriageDashboardPage() {
           />
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || refreshing}
             className="w-full rounded bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
           >
             {submitting ? "Triaging Batch..." : "Run Triage Ingestion"}
           </button>
         </form>
 
-        <div         className="space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-7">
+        <div className="min-w-0 space-y-4 rounded-lg border border-neutral-700 bg-neutral-900 p-4 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-medium">
               Triaged Entries ({visibleEntries.length})
             </h2>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
               <select
+                aria-label="Filter by batch"
                 value={selectedBatchId}
                 onChange={(e) => setSelectedBatchId(e.target.value)}
-                className="rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-200"
+                className="max-w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-200"
               >
                 <option value="all">All Batches</option>
                 {batches.map((b) => (
@@ -491,10 +509,11 @@ export default function TriageDashboardPage() {
               </label>
               <button
                 type="button"
-                onClick={loadLedger}
-                className="rounded border border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-800"
+                onClick={handleRefresh}
+                disabled={loading || refreshing || submitting || resolvingId !== null}
+                className="rounded border border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Refresh
+                {refreshing ? "Refreshing..." : "Refresh"}
               </button>
             </div>
           </div>
@@ -508,7 +527,7 @@ export default function TriageDashboardPage() {
               {visibleEntries.map((entry) => (
                 <div
                   key={entry.id}
-                  className="space-y-2 rounded border border-neutral-800 bg-neutral-950/80 p-3"
+                  className="space-y-2 rounded border border-neutral-800 bg-neutral-950/80 p-3 [overflow-wrap:anywhere]"
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div>
@@ -555,7 +574,7 @@ export default function TriageDashboardPage() {
                           </div>
                           <button
                             type="button"
-                            disabled={resolvingId === flag.id}
+                            disabled={resolvingId === flag.id || refreshing}
                             onClick={() => handleToggleFlag(flag)}
                             className={`rounded px-2 py-1 text-[11px] font-medium ${
                               flag.resolved
